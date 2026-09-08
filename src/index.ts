@@ -6,3 +6,4 @@ export * from "./catalog";
 export * from "./familyLinkEvents";
 export * from "./familyActivityKinds";
 export * from "./productIdentity";
+export * from "./familyHandoff";

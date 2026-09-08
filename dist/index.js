@@ -22,3 +22,4 @@ __exportStar(require("./catalog"), exports);
 __exportStar(require("./familyLinkEvents"), exports);
 __exportStar(require("./familyActivityKinds"), exports);
 __exportStar(require("./productIdentity"), exports);
+__exportStar(require("./familyHandoff"), exports);
