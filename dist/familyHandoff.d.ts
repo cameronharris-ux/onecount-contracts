@@ -8,6 +8,8 @@ export declare const FAMILY_HANDOFF_ACTION_TARGETS: {
     readonly create_batch: "trace";
     readonly view_batch: "trace";
     readonly provide_proof: "shield";
+    readonly check_asset: "shield";
+    readonly count_area: "onecount";
     readonly view_task: "ops";
     readonly cost_recipe: "onecount";
     readonly view_recipe: "ops";

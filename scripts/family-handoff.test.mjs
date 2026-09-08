@@ -184,3 +184,14 @@ test("existing Trace line seeds, deterministic batch ids and family-demo recipe 
     sourceLineId: "fd_ops_supplier_item_000000000002_001" };
   assert.deepEqual(c.parseFamilyHandoffUrl(c.buildFamilyHandoffWebUrl(demo)), { ok: true, intent: demo });
 });
+
+test('Pulse equipment and area intents preserve exact scope and owner references', () => {
+  for (const [action, targetApp, entity] of [['check_asset', 'shield', 'equipment'], ['count_area', 'onecount', 'area']]) {
+    const value = { ...intent, sourceApp: 'pulse', sourceRef: 'pulse:tag:tag-1', action, targetApp, targetRef: `${targetApp}:${entity}:record-1` };
+    assert.deepEqual(c.validateFamilyHandoffIntent(value), { ok: true, intent: value });
+    assert.deepEqual(c.parseFamilyHandoffUrl(c.buildFamilyHandoffUrl(value)), { ok: true, intent: value });
+    assert.deepEqual(c.parseFamilyHandoffUrl(c.buildFamilyHandoffWebUrl(value)), { ok: true, intent: value });
+    assert.equal(c.validateFamilyHandoffIntent({ ...value, targetRef: `${targetApp}:recipe:record-1` }).ok, false);
+    assert.equal(c.getFamilyHandoffProgress(value, { openedApp: true }).status, 'pending');
+  }
+});

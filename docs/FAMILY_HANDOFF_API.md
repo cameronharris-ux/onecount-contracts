@@ -34,6 +34,8 @@ record type. This checks ownership vocabulary, not database authorization.
 | `reconcile_receiving` | `onecount` | `delivery`, `receiving` |
 | `create_batch` | `trace` | `batch` |
 | `view_batch` | `trace` | `batch` |
+| `check_asset` | `shield` | `equipment` |
+| `count_area` | `onecount` | `area` |
 | `provide_proof` | `shield` | `submission`, `check`, `evidence` |
 | `view_task` | `ops` | `task` |
 | `cost_recipe` | `onecount` | `recipe` |
@@ -136,3 +138,5 @@ Run `npm run build` then `npm test`. `scripts/family-handoff.test.mjs` contains
 the cross-owner intent, rejection, round-trip, confirmation and freshness
 fixtures. There are no network, native-app, storage or account operations in
 these helpers or tests.
+
+Version 0.7.1 adds exact Pulse NFC equipment and area navigation. Equipment or area lookup and opening the owner remains pending; only an authenticated owner read of the requested completed work can confirm it. Bare local demo asset/area IDs are never canonical references.

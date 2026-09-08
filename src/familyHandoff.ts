@@ -11,6 +11,8 @@ export const FAMILY_HANDOFF_ACTION_TARGETS = {
   create_batch: "trace",
   view_batch: "trace",
   provide_proof: "shield",
+  check_asset: "shield",
+  count_area: "onecount",
   view_task: "ops",
   cost_recipe: "onecount",
   view_recipe: "ops",
@@ -52,6 +54,8 @@ const TARGET_ENTITIES: Readonly<Record<FamilyHandoffAction, readonly string[]>> 
   reconcile_receiving: ["delivery", "receiving"],
   create_batch: ["batch"], view_batch: ["batch"],
   provide_proof: ["submission", "check", "evidence"],
+  check_asset: ["equipment"],
+  count_area: ["area"],
   view_task: ["task"], cost_recipe: ["recipe"], view_recipe: ["recipe"],
 };
 
