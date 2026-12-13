@@ -6,6 +6,7 @@ exports.buildFamilyHandoffUrl = buildFamilyHandoffUrl;
 exports.buildFamilyHandoffWebUrl = buildFamilyHandoffWebUrl;
 exports.parseFamilyHandoffUrl = parseFamilyHandoffUrl;
 exports.isFamilyHandoffScope = isFamilyHandoffScope;
+exports.timestampMs = timestampMs;
 exports.getFamilyHandoffProgress = getFamilyHandoffProgress;
 exports.getFamilySnapshotFreshness = getFamilySnapshotFreshness;
 const deepLinkRegistry_1 = require("./deepLinkRegistry");

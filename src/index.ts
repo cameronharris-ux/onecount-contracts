@@ -7,3 +7,5 @@ export * from "./familyLinkEvents";
 export * from "./familyActivityKinds";
 export * from "./productIdentity";
 export * from "./familyHandoff";
+export * from "./receivingLinks";
+export * from "./supplierSpecification";

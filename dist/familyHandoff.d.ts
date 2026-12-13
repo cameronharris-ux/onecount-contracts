@@ -59,6 +59,8 @@ export interface FamilyHandoffProgress {
     launch: "not_opened" | "opened";
     status: "pending" | "completed";
 }
+/** Source RFC3339 timestamps, including PostgreSQL fractions and explicit offsets. */
+export declare function timestampMs(value: unknown): number | null;
 /**
  * Confirmation must come from an authenticated read of the owning record, never
  * from incoming URL parameters or launcher telemetry. This function validates

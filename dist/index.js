@@ -23,3 +23,5 @@ __exportStar(require("./familyLinkEvents"), exports);
 __exportStar(require("./familyActivityKinds"), exports);
 __exportStar(require("./productIdentity"), exports);
 __exportStar(require("./familyHandoff"), exports);
+__exportStar(require("./receivingLinks"), exports);
+__exportStar(require("./supplierSpecification"), exports);

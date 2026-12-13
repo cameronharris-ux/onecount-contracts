@@ -47,7 +47,7 @@ export declare const FAMILY_ACTIVITY_TAXONOMY_VERSION: "onecount.family-activity
  *      the check.failed breach reactor, no independent consumer) ·
  *      goods_received (Shield reads shield_receiving_context by column, not
  *      this event) · count.session_requested (intra-app sibling-device
- *      signal) · waste.logged · receiving.applied · receiving.captured ·
+ *      signal) · waste.logged ·
  *      handover.recorded · shield.excursion (the "recall compounding check"
  *      runs producer-side in Shield, not off this row) · shield.wastage
  *  - PLANNED (not live; do not document as shipped):
@@ -57,6 +57,9 @@ export declare const FAMILY_ACTIVITY_TAXONOMY_VERSION: "onecount.family-activity
  *      not exist) · corrective_action_draft_suggested (currently written to
  *      a Shield-local audit table, never reaches family_activity_events;
  *      spine emission unwired)
+ *  - RETIRED: receiving.captured — Ops removed the ambient publisher in
+ *    de34a02. Use the scoped delivery inbox for reconciliation. Keep decoding
+ *    historical events without replaying their effects.
  *  - RETIRED: recall.initiated — no live producer since 2026-07-06 (Trace
  *    dab187b renamed to `recall.raised`). Kept in the list only so historical
  *    rows keep validating. Do not build anything against this kind.
