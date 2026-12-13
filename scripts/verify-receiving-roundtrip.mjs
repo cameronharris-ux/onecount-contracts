@@ -55,7 +55,7 @@ const item = { id: "item-a", orgId: scope.orgId, name: "Dairy sauce", unitOfMeas
 const supplierName = "Supplier A";
 const invoiceRef = "INV-42";
 
-function receipt(venueId = scope.venueId, exact = false, replacement) {
+function receipt(venueId = scope.venueId, exact = false, replacement, rejectedQty) {
   const source = { accountKey: "account-a", orgId: scope.orgId, venueId, orderId: "po-a",
     operationId: "receive-a", supplierId: "vendor-a", kind: "order", schema: "onecount.ops/receiving/v2" };
   const parent = ids.buildOrderReceivingIdentity(source);
@@ -69,6 +69,7 @@ function receipt(venueId = scope.venueId, exact = false, replacement) {
       return { id: identity.id, deliveryId: parent.id, orderLineId,
         catalogItemId: orderLineId === "first" && replacement?.packs?.originalId ? undefined : item.id,
         itemName: item.name,
+        ...(orderLineId === "first" && rejectedQty !== undefined ? { rejectedQty } : {}),
         ...(orderLineId === "first" && replacement ? { replacement } : {}),
         receivedQty, orderedQty, shortDelivered: receivedQty < orderedQty, unit: "kg", flag,
         receivingSource: { ...receivingSource, ...identity } };
@@ -80,8 +81,8 @@ function receipt(venueId = scope.venueId, exact = false, replacement) {
   return { payload, row: { ...dock.buildFutureOpsReceivedDeliveryInsert(payload, "vendor-a"), status: "pending_v2" } };
 }
 
-async function receive(exact = false, replacement) {
-  const { row } = receipt(scope.venueId, exact, replacement);
+async function receive(exact = false, replacement, rejectedQty) {
+  const { row } = receipt(scope.venueId, exact, replacement, rejectedQty);
   const plan = buildOpsReceivingPlan(row, scope, replacement ? [item, replacement] : [item]);
   assert.equal(plan.ok, true);
   const ledger = new Map();
@@ -474,4 +475,27 @@ test("fresh dish-level signoff restores one service claim only until a change, e
     assert.deepEqual(serviceDietaryPresentation({...recipe,...change},live,decision).visible,[]);
   for (const now of [service.until, "invalid", "2026-10-06T06:00:00.001Z"])
     assert.deepEqual(serviceDietaryPresentation(recipe,{...live,now},decision).visible,[]);
+});
+
+test("a damaged part cannot create stock or Trace custody even on replay", async () => {
+  const {row,result,context} = await receive(false,undefined,1.25);
+  const index = row.line_items.findIndex(l => l.sourceLineId === "first~rejected");
+  assert.equal(row.line_items[index].receivedQty,1.25);
+  assert.equal(result.lines[index].state,"excluded");
+  assert.equal(result.lines[index].reason,"damaged");
+  assert.equal(context.line_items.find(l=>l.sourceLineId==="first").quantityLabel,"2.75 kg");
+  assert.equal(context.line_items.some(l=>l.sourceLineId==="first~rejected"),false);
+  for (const qty of [-1,0,4,5,0.0000001]) assert.throws(()=>receipt(scope.venueId,false,undefined,qty));
+});
+
+test("damage stays with the substitute and leaves the original quantity intact", async () => {
+  const actual = { ...item, id: "sub", name: "New sauce", packs: { count: 3, perPack: 0.75, original: 1.75 } };
+  const { row, result, context } = await receive(false, actual, 0.75);
+  const rejected = row.line_items.findIndex(l => l.sourceLineId === "first~replacement~rejected");
+  assert.equal(row.line_items[rejected].catalogItemId, actual.id);
+  assert.equal(result.lines[rejected].state, "excluded");
+  assert.equal(context.line_items.find(l => l.sourceLineId === "first").quantityLabel, "1.75 kg");
+  assert.equal(context.line_items.find(l => l.sourceLineId === "first~replacement").quantityLabel, "1.5 kg");
+  assert.equal(context.line_items.some(l => l.sourceLineId.endsWith("~rejected")), false);
+  assert.throws(() => receipt(scope.venueId, false, actual, 2.5));
 });
