@@ -40,9 +40,12 @@ const checks = await lib(shield, "onecount/receivingInbound");
 const { buildAllergenDriftCascade } = await lib(shield, "domain/allergenDriftCascade");
 const inbound = await lib(trace, "onecount/receivingInbound");
 const { selectTraceReceivingSeed } = await lib(trace, "onecount/traceHandoff");
-const { resolveReceivingLotCode } = await lib(trace, "domain/receivingLot");
+const { resolveReceivingLotCode, receiptPortions } = await lib(trace, "domain/receivingLot");
 const { resolveReceivingDeadlineForSave } = await lib(trace, "ai/extraction");
 const { buildLabelValues } = await lib(trace, "domain/labelPayload");
+const { reviewedDishClaim, dishReviewKey } = await lib(shield, "domain/allergenVerificationCheck");
+const { buildCheckEvidenceAuditBundle } = await lib(shield, "domain/checkEvidenceAuditBundle");
+const { serviceDietaryPresentation, dietaryPresentation } = await lib(ops, "onecount/ingredientLink");
 hooks.deregister();
 
 const scope = { userId: "user-a", orgId: "org-a", venueId: "venue-a" };
@@ -52,7 +55,7 @@ const item = { id: "item-a", orgId: scope.orgId, name: "Dairy sauce", unitOfMeas
 const supplierName = "Supplier A";
 const invoiceRef = "INV-42";
 
-function receipt(venueId = scope.venueId, exact = false) {
+function receipt(venueId = scope.venueId, exact = false, replacement) {
   const source = { accountKey: "account-a", orgId: scope.orgId, venueId, orderId: "po-a",
     operationId: "receive-a", supplierId: "vendor-a", kind: "order", schema: "onecount.ops/receiving/v2" };
   const parent = ids.buildOrderReceivingIdentity(source);
@@ -63,7 +66,10 @@ function receipt(venueId = scope.venueId, exact = false) {
     [["broken", 1, 1, "damaged"], ["first", 5, 4, "short"], ["second", 2, 2, "ok"], ["missing", 3, 0, "short"]])
     .map(([orderLineId, orderedQty, receivedQty, flag]) => {
       const identity = ids.buildReceivingLineIdentity({ parentSourceKey: parent.sourceKey, sourceLineId: orderLineId });
-      return { id: identity.id, deliveryId: parent.id, orderLineId, catalogItemId: item.id, itemName: item.name,
+      return { id: identity.id, deliveryId: parent.id, orderLineId,
+        catalogItemId: orderLineId === "first" && replacement?.packs?.originalId ? undefined : item.id,
+        itemName: item.name,
+        ...(orderLineId === "first" && replacement ? { replacement } : {}),
         receivedQty, orderedQty, shortDelivered: receivedQty < orderedQty, unit: "kg", flag,
         receivingSource: { ...receivingSource, ...identity } };
     });
@@ -74,9 +80,9 @@ function receipt(venueId = scope.venueId, exact = false) {
   return { payload, row: { ...dock.buildFutureOpsReceivedDeliveryInsert(payload, "vendor-a"), status: "pending_v2" } };
 }
 
-async function receive(exact = false) {
-  const { row } = receipt(scope.venueId, exact);
-  const plan = buildOpsReceivingPlan(row, scope, [item]);
+async function receive(exact = false, replacement) {
+  const { row } = receipt(scope.venueId, exact, replacement);
+  const plan = buildOpsReceivingPlan(row, scope, replacement ? [item, replacement] : [item]);
   assert.equal(plan.ok, true);
   const ledger = new Map();
   const deps = {
@@ -91,7 +97,7 @@ async function receive(exact = false) {
   };
   const result = await reconcileOpsReceivingPlan(plan, deps);
   assert.deepEqual(await reconcileOpsReceivingPlan(plan, deps), result);
-  assert.equal(ledger.size, 2);
+  assert.equal(ledger.size, replacement?.packs?.original ? 3 : 2);
   const context = buildOpsReceivingContext(row, scope, result.lines);
   assert.ok(context);
   return { row, result, context };
@@ -115,6 +121,43 @@ test("Ops → stock owner → Ops preserves partials, exclusions and exact ackno
     read: async () => ({ data, error: null }), insert: assert.fail });
   assert.deepEqual(await observe(owner), { status: "applied", appliedCount: 2, confirmedAt: time });
   assert.equal((await observe({ ...owner, line_items: owner.line_items.toReversed() })).status, "conflict");
+});
+
+test("a replacement on a short line survives retry, Shield and split Trace intake", async () => {
+  const actual = { ...item, id: "item-b", name: "Different sauce" };
+  const { row, context } = await receive(false, actual);
+  assert.equal(context.line_items[0].name, actual.name);
+  assert.equal(context.line_items[1].catalogItemId, item.id);
+  const check = checks.buildDeliverySeedFromReceiving(checks.mapReceivingContextRow(context));
+  assert.equal(checks.receivingCatalogRef(check.lineItems.find(line => line.sourceLineId === "first")), "onecount:catalog:item-b");
+  const intent = status.traceReceivingHandoff("onecount", scope, row.id, "first");
+  const selection = selectTraceReceivingSeed(intent, [inbound.mapReceivingContextRow(context)], now);
+  assert.equal(selection.kind, "ready");
+  assert.equal(selection.seed.catalogItemId, actual.id);
+  assert.equal(selection.seed.quantityLabel, "4 kg");
+  const parts = receiptPortions(selection.seed.quantityLabel, "X1", [{code:"Y2",amount:"1.75"}]);
+  assert.deepEqual(parts.map(p => p.quantity), [2.25,1.75]);
+  assert.throws(() => receipt(scope.venueId, false, { ...actual, orgId:"other" }));
+  const unresolved = buildOpsReceivingPlan(row, scope, [item, {...actual,id:"same-name"}]);
+  assert.equal(unresolved.lines[1].reason, "catalog_match_required");
+});
+
+test("mixed packs post once per physical product and retain the correct downstream identities", async () => {
+  const actual = { ...item, id: "sub", name: "New sauce", packs: { count: 3, perPack: 0.75, original: 1.75 } };
+  const { context, row } = await receive(false, actual);
+  const unlinked = await receive(false, { ...actual, packs: { ...actual.packs, originalId: item.id } });
+  assert.deepEqual(unlinked.context.line_items, context.line_items);
+  assert.throws(() => receipt(scope.venueId, false, { ...actual, packs: { ...actual.packs, originalId: actual.id } }));
+  const check = checks.buildDeliverySeedFromReceiving(checks.mapReceivingContextRow(context));
+  for (const [lineId, product, qty] of [["first", item.id, 1.75], ["first~replacement", actual.id, 2.25]]) {
+    assert.equal(checks.receivingCatalogRef(check.lineItems.find(line => line.sourceLineId === lineId)), "onecount:catalog:" + product);
+    const intent = status.traceReceivingHandoff("onecount", scope, row.id, lineId);
+    const selection = selectTraceReceivingSeed(intent, [inbound.mapReceivingContextRow(context)], now);
+    assert.equal(selection.kind, "ready");
+    assert.equal(selection.seed.catalogItemId, product);
+    assert.equal(selection.seed.quantityLabel, qty + " kg");
+  }
+  assert.throws(() => receipt(scope.venueId, false, {...actual, packs: {...actual.packs, count: 4}}));
 });
 
 function invoice() {
@@ -389,4 +432,46 @@ test("withdrawal before replay removes only a paired prompt and a replacement ne
     assert.deepEqual(pending(apply, event("withdraw", "old", "foreign")), { contexts: docs, owners: [owner] });
     assert.deepEqual(pending(), { contexts: docs, owners: [] });
   }
+});
+
+test("fresh dish-level signoff restores one service claim only until a change, expiry or withdrawal", () => {
+  const service = { org: scope.orgId, venue: scope.venueId, recipe: "r1", version: 3, service: "dinner",
+    preparation: "prep-a", claim: "gf", until: "2026-10-06T09:00:00.000Z", ingredients: [
+      { line: "i", product: "flour", revision: "v2", lot: "A2", batch: "b", release: "decision-2" },
+    ] };
+  const recipe = { id:"r1", versionNumber:3, venueId:scope.venueId, dietaryTags:["gf","df"], allergens:[],
+    ingredients:[{id:"i", oneCountItemId:"flour"}] };
+  const reviewer = { organizationId:scope.orgId, venueIds:[scope.venueId], userId:"reviewer", status:"active",
+    role:"manager", displayName:"Demo Reviewer" };
+  const response = { id:"review-1", organizationId:scope.orgId, venueId:scope.venueId, type:"food_prep",
+    templateId:"dish_service_claim_v1", templateTitle:"Service claim", status:"pass", performedAt:time,
+    performedBy:reviewer.userId, performedByName:reviewer.displayName,
+    signoff:{ signedByUserId:reviewer.userId, signedByName:reviewer.displayName, signedAt:time, method:"signature" },
+    values:[
+      { fieldId:"service_inputs", kind:"text", textValue:dishReviewKey(service) },
+      { fieldId:"approve_dish_claim", kind:"boolean", boolValue:true },
+    ].map(v => ({...v, answeredBy:reviewer.userId, answerMethod:"individual"})) };
+  const audit = buildCheckEvidenceAuditBundle(response);
+  const proof = { reviewer, response, audit, currentDecision:response.id, restrictions:"clear", lastChanged:time, now:time };
+  const decision = reviewedDishClaim(service, proof);
+  assert.ok(decision);
+  const live = {...service, now: time};
+  assert.deepEqual(serviceDietaryPresentation(recipe, live, decision), {visible:["gf"], withheld:["df"]});
+  assert.deepEqual(dietaryPresentation(recipe).visible, []);
+  for (const change of [{ currentDecision:null }, { restrictions:"unknown" }, { restrictions:"blocked" },
+    { now:service.until }, { lastChanged:service.until }, { reviewer:{...reviewer,role:"staff"} },
+    { reviewer:{...reviewer,venueIds:["foreign"]} }, { audit:{...audit,signoffAudit:null} },
+    { response:{...response,templateId:"lot_review"} }, { response:{...response, values:[]} }])
+    assert.equal(reviewedDishClaim(service, {...proof,...change}), null);
+  for (const change of [{claim:"df"},{version:4},{venue:"foreign"},{preparation:"other"},{service:"lunch"}])
+    assert.equal(reviewedDishClaim({...service,...change},proof), null);
+  for (const key of Object.keys(service.ingredients[0])) {
+    const ingredients = [{...service.ingredients[0],[key]:"changed"}];
+    assert.equal(reviewedDishClaim({...service,ingredients},proof),null);
+    assert.deepEqual(serviceDietaryPresentation(recipe,{...live,ingredients},decision).visible,[]);
+  }
+  for (const change of [{allergens:["gluten"]},{versionNumber:4},{ingredients:[...recipe.ingredients,{id:"new"}]}])
+    assert.deepEqual(serviceDietaryPresentation({...recipe,...change},live,decision).visible,[]);
+  for (const now of [service.until, "invalid", "2026-10-06T06:00:00.001Z"])
+    assert.deepEqual(serviceDietaryPresentation(recipe,{...live,now},decision).visible,[]);
 });
