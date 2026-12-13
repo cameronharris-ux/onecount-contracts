@@ -22,8 +22,9 @@
  *      the very build this script exists to check independently).
  *
  *   2. PRODUCERS — per sibling repo, every kind string actually passed to that
- *      repo's `publishFamilyActivity(...)` wrapper (the one function every
- *      repo uses to insert a row into `family_activity_events`), resolved two
+ *      repo's `publishFamilyActivity` or `publishFamilyActivityForScope`.
+ *      Ops also queues proof through a separately checked delivery writer.
+ *      Resolve the event kind two
  *      ways:
  *        a. INLINE   — `publishFamilyActivity({ kind: "x", ... })`, optionally
  *           `"x" satisfies FamilyActivityKind`, or `kind: SOME_KIND` where
@@ -86,7 +87,7 @@
  */
 import fs from "node:fs";
 import path from "node:path";
-import { findPublishCallAnchors, repoRootFromModuleUrl } from "./taxonomy-scanner.mjs";
+import { findProofPublishAnchors, findPublishCallAnchors, repoRootFromModuleUrl } from "./taxonomy-scanner.mjs";
 
 const REPO_ROOT = repoRootFromModuleUrl(import.meta.url);
 
@@ -345,7 +346,7 @@ function buildRepoListTable(files, constTable) {
  */
 function extractDirectQueryConsumers(source, constTable, listTable) {
   const found = [];
-  const re = /\.in\(\s*["']kind["']\s*,\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*\)/g;
+  const re = /\.(?:in\(\s*["']kind["']\s*,\s*([A-Za-z_$][A-Za-z0-9_$]*)|eq\(\s*["']kind["']\s*,\s*["']([\w.]+)["'])\s*\)/g;
   let m;
   while ((m = re.exec(source))) {
     const windowStart = Math.max(0, m.index - 300);
@@ -354,6 +355,7 @@ function extractDirectQueryConsumers(source, constTable, listTable) {
       /\.from\(\s*FAMILY_ACTIVITY_EVENTS_TABLE\s*\)/.test(window) ||
       /\.from\(\s*["']family_activity_events["']\s*\)/.test(window);
     if (!isFamilyActivityQuery) continue;
+    if (m[2]) { found.push({ kind: m[2], index: m.index }); continue; }
     const listName = m[1];
     if (listTable.has(listName)) {
       for (const value of listTable.get(listName)) found.push({ kind: value, index: m.index });
@@ -513,9 +515,9 @@ function buildRepoBuilderKindTable(files, constTable) {
   return table;
 }
 
-const FETCH_CALL_RE = /(?:[A-Za-z_$][A-Za-z0-9_$]*\.)?fetchFamilyActivity\s*(?:\?\.)?\s*\(/g;
+const FETCH_CALL_RE = /(?:[A-Za-z_$][A-Za-z0-9_$]*\.)?fetchFamilyActivity(?:Window)?\s*(?:\?\.)?\s*\(/g;
 
-function extractProducers(source, constTable, builderTable) {
+function extractProducers(source, constTable, builderTable, proofWriter) {
   const found = [];
 
   // Track `const NAME = builder(...)` / `const NAME: T = builder(...)`
@@ -529,7 +531,8 @@ function extractProducers(source, constTable, builderTable) {
     if (builderTable.has(vm[2])) localVarKind.set(vm[1], builderTable.get(vm[2]));
   }
 
-  for (const anchorMatch of findPublishCallAnchors(source)) {
+  const queued = proofWriter ? findProofPublishAnchors(source, proofWriter) : [];
+  for (const anchorMatch of [...findPublishCallAnchors(source), ...queued]) {
     const anchorIdx = anchorMatch.index;
     const afterAnchor = anchorIdx + anchorMatch[0].length;
     let i = afterAnchor;
@@ -721,7 +724,10 @@ function scanRepo(repo) {
     const source = fs.readFileSync(file, "utf8");
     const relFile = path.relative(repo.root, file);
 
-    for (const p of extractProducers(source, constTable, builderTable)) {
+    const writerPath = path.join(path.dirname(file), "proofRequiredDelivery.ts");
+    const proofWriter = relFile === "lib/ops/proofObligations.ts" && fs.existsSync(writerPath)
+      ? fs.readFileSync(writerPath, "utf8") : undefined;
+    for (const p of extractProducers(source, constTable, builderTable, proofWriter)) {
       producers.push({ kind: p.kind, file: relFile, line: lineOf(source, p.index), shape: p.shape });
     }
     for (const c of extractQueryFilteredConsumers(source, constTable)) {
@@ -820,7 +826,7 @@ function main() {
     } else if (status === "planned") {
       if (hasProducer) {
         verdict = "INFO";
-        note = `Marked PLANNED but a producer now exists: ${producerHits.map((p) => `${p.repo}:${p.file}:${p.line}`).join(", ")} — promote in taxonomy`;
+        note = `PLANNED publication site found: ${producerHits.map((p) => `${p.repo}:${p.file}:${p.line}`).join(", ")} — verify caller reachability before promotion`;
       } else {
         verdict = "PASS";
         note = hasConsumer

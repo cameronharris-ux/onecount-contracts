@@ -49,7 +49,7 @@ export const FAMILY_ACTIVITY_TAXONOMY_VERSION = "onecount.family-activity/v1" as
  *      the check.failed breach reactor, no independent consumer) ·
  *      goods_received (Shield reads shield_receiving_context by column, not
  *      this event) · count.session_requested (intra-app sibling-device
- *      signal) · waste.logged · receiving.applied · receiving.captured ·
+ *      signal) · waste.logged ·
  *      handover.recorded · shield.excursion (the "recall compounding check"
  *      runs producer-side in Shield, not off this row) · shield.wastage
  *  - PLANNED (not live; do not document as shipped):
@@ -59,6 +59,9 @@ export const FAMILY_ACTIVITY_TAXONOMY_VERSION = "onecount.family-activity/v1" as
  *      not exist) · corrective_action_draft_suggested (currently written to
  *      a Shield-local audit table, never reaches family_activity_events;
  *      spine emission unwired)
+ *  - RETIRED: receiving.captured — Ops removed the ambient publisher in
+ *    de34a02. Use the scoped delivery inbox for reconciliation. Keep decoding
+ *    historical events without replaying their effects.
  *  - RETIRED: recall.initiated — no live producer since 2026-07-06 (Trace
  *    dab187b renamed to `recall.raised`). Kept in the list only so historical
  *    rows keep validating. Do not build anything against this kind.
@@ -75,9 +78,9 @@ export const FAMILY_ACTIVITY_KINDS = [
   "count.session_requested", // SIGNAL ONLY · producer: OneCount lib/countSessionRequest.ts (app/(tabs)/scan.tsx) · intra-app signal, no cross-app consumer (verified 2026-07-07)
   "waste.logged", // SIGNAL ONLY · producer: OneCount lib/wasteLogs.ts · no kind-specific consumer (generic feeds only; verified 2026-07-07)
   "stocktake.finalized", // producer: OneCount lib/useFinalizeSession.ts · consumer: Ops variance tasks, family feed · drivers: payload.topVarianceDrivers
-  "receiving.applied", // SIGNAL ONLY · producer: OneCount lib/invoiceApplyWorkflow.ts · no kind-specific consumer (generic feeds only; verified 2026-07-07)
-  // Ops-emitted (live).
-  "receiving.captured", // SIGNAL ONLY · producer: Ops components/receiving/ReceivingSheet.tsx · no kind-specific consumer (generic feeds only; verified 2026-07-07)
+  "receiving.applied", // producer: OneCount invoiceApplyWorkflow + sync/receivingMatch · consumers: OneCount, Shield and Trace receiving
+  // Ops history and current handover signal.
+  "receiving.captured", // RETIRED · preserve historical rows only
   "handover.recorded", // SIGNAL ONLY · producer: Ops hooks/useHandover.ts · no kind-specific consumer (generic feeds only; verified 2026-07-07)
   // Shield-emitted (live).
   "shield.excursion", // SIGNAL ONLY · producer: Shield lib/domain/triggers.ts · recall compounding check runs producer-side, not off this row; no cross-app consumer (verified 2026-07-07)
@@ -89,7 +92,7 @@ export const FAMILY_ACTIVITY_KINDS = [
   "recall.resolved", // producer: Trace lib/db/workflows.ts (closeRecall) · consumer: Shield lib/onecount/recallInbound.ts
   // Shelf-life -> wastage-cost loop (Shield emits on a DISPOSED disposition).
   "shield.wastage", // SIGNAL ONLY · producer: Shield lib/onecount/wastageEmit.ts · no kind-specific consumer (generic feeds only; verified 2026-07-07)
-  "ops.proof_required", // producer: Ops lib/ops/proofObligations.ts · consumer: Shield lib/onecount/proofObligationInbound.ts
+  "ops.proof_required", // producer: Ops lib/ops/proofObligations.ts via proofRequiredDelivery.ts · consumer: Shield lib/onecount/proofObligationInbound.ts
   // Shield emits the captured proof back, keyed to the Ops requirement ref.
   "shield.proof_provided", // producer: Shield lib/onecount/proofObligationInbound.ts · consumer: Ops lib/ops/proofObligations.ts syncProofProvided → service-mode UI (verified 2026-07-07)
   // Training-currency signal — PLANNED, not live: the Shield producer

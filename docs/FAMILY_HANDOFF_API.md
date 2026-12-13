@@ -140,3 +140,36 @@ fixtures. There are no network, native-app, storage or account operations in
 these helpers or tests.
 
 Version 0.7.1 adds exact Pulse NFC equipment and area navigation. Equipment or area lookup and opening the owner remains pending; only an authenticated owner read of the requested completed work can confirm it. Bare local demo asset/area IDs are never canonical references.
+
+### Receiving across local checkouts
+
+Pulse sends `ops:delivery:<id>`. Ops also accepts the historical
+`ops:receiving:<id>` and keeps the incoming reference for confirmation.
+An order ID cannot stand in for a delivery ID. OneCount needs a catalog ID
+or a reviewed mapping and compatible units before posting a movement.
+
+Use the following sibling layout with each project's locked dependencies.
+The package and the apps must agree on the contracts distribution.
+
+```text
+onecount-contracts/
+One-Count/one-count-app/
+One-Count/onecount-site/
+OneCount-Playbook/
+OneCount-Shield/
+OneCount-Trace/
+OneCount - Pulse/
+```
+
+From `onecount-contracts`, run the following with Node 22.22.3 after building
+the package. These tests exercise the real sibling modules with synthetic data.
+
+```sh
+node --experimental-transform-types --test scripts/verify-receiving-roundtrip.mjs
+node scripts/verify-event-taxonomy.mjs
+```
+
+For the separate lot and recall rehearsal, run `sh scripts/test-lot-decisions.sh`
+in Trace with a cached `postgres:17-alpine` image. This also loads the site's
+`lib/queries/enterprise-safety.ts` and needs the site's installed dependencies.
+The database is disposable and runs without networking.

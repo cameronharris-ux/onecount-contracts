@@ -174,7 +174,7 @@ export interface FamilyHandoffProgress {
 }
 
 /** Source RFC3339 timestamps, including PostgreSQL fractions and explicit offsets. */
-function timestampMs(value: unknown): number | null {
+export function timestampMs(value: unknown): number | null {
   if (typeof value !== "string") return null;
   const match = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.\d{1,6})?(Z|[+-](\d{2}):(\d{2}))$/.exec(value);
   if (!match || (match[2] !== "Z" && (Number(match[3]) > 23 || Number(match[4]) > 59))) return null;
