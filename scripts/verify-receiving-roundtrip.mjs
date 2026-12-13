@@ -45,7 +45,7 @@ const { resolveReceivingDeadlineForSave } = await lib(trace, "ai/extraction");
 const { buildLabelValues } = await lib(trace, "domain/labelPayload");
 const { reviewedDishClaim, dishReviewKey } = await lib(shield, "domain/allergenVerificationCheck");
 const { buildCheckEvidenceAuditBundle } = await lib(shield, "domain/checkEvidenceAuditBundle");
-const { serviceDietaryPresentation, dietaryPresentation } = await lib(ops, "onecount/ingredientLink");
+const { dishReviewNotices, serviceDietaryPresentation, dietaryPresentation } = await lib(ops, "onecount/ingredientLink");
 hooks.deregister();
 
 const scope = { userId: "user-a", orgId: "org-a", venueId: "venue-a" };
@@ -453,6 +453,19 @@ test("fresh dish-level signoff restores one service claim only until a change, e
       { fieldId:"approve_dish_claim", kind:"boolean", boolValue:true },
     ].map(v => ({...v, answeredBy:reviewer.userId, answerMethod:"individual"})) };
   const audit = buildCheckEvidenceAuditBundle(response);
+  const owner={organization_id:response.organizationId,venue_id:response.venueId};
+  const record={...owner,id:response.id,type:response.type,status:response.status,template_id:response.templateId,
+    performed_by:response.performedBy,signer:response.signoff.signedByUserId,inputs:response.values[0].textValue,
+    context_field:response.values[0].fieldId,decision:response.values[1].boolValue,answer_field:response.values[1].fieldId};
+  const events=[audit.checkAudit,audit.signoffAudit].map(e=>({...owner,id:e.id,actor_id:e.actorId,
+    subject_id:e.subjectId,subject_type:e.subjectType,event_type:e.eventType}));
+  const history=(rows,dish=recipe)=>dishReviewNotices(scope.orgId,dish,[record],rows,Date.parse(time))[0];
+  assert.equal(history(events).status,"Signed review recorded");
+  assert.equal(history(events.slice(1)).status,"Check evidence in Shield");
+  assert.equal(history(events,{...recipe,versionNumber:4}).status,"Recipe changed");
+  const withdrawn={...owner,id:"evt:dish-withdraw:"+response.id,event_type:"signoff",subject_type:"dish_service_withdrawal",subject_id:response.id};
+  assert.equal(history([withdrawn,...events]).status,"Withdrawn by Shield");
+  assert.throws(()=>history([...events,{...withdrawn,venue_id:"foreign"}]));
   const proof = { reviewer, response, audit, currentDecision:response.id, restrictions:"clear", lastChanged:time, now:time };
   const decision = reviewedDishClaim(service, proof);
   assert.ok(decision);
